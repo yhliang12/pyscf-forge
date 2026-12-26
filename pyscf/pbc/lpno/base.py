@@ -259,7 +259,8 @@ class LocalMP2Base(MP2):
         raise NotImplementedError(_T2_IS_LOCAL)
 
     def nuc_grad_method(self):
-        raise NotImplementedError(_T2_IS_LOCAL)
+        raise NotImplementedError(
+            'There are no analytic gradients. pyscf.pbc.lpno.Gradients(mp) gives numerical ones.')
 
     def density_fit(self, *args, **kwargs):
         raise NotImplementedError(

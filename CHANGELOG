@@ -6,7 +6,8 @@ PySCF-Forge (unreleased)
   - Localized active space methods: LASCI, LASSCF, LAS-PDFT; LASSCF nuclear gradients (of the
     state-averaged energy, for state-averaged LASSCF)
   - Periodic local MP2 with k-point sampling (pyscf.pbc.lpno): KPNOMP2 and kdOSVMP2, with
-    periodic Pipek-Mezey and SCDM-k localized orbitals
+    periodic Pipek-Mezey and SCDM-k localized orbitals, and numerical nuclear gradients with
+    frozen pair classes and domain sizes
 * Fixes
   - pbc.lno: K2SDF, k2s_scf and s2k_mo_coeff accept an explicit kmesh for long k-point meshes
 
