@@ -1,0 +1,27 @@
+{
+  "profile": "local",
+  "timestamp_utc": "2026-12-26T19:58:37.505161+00:00",
+  "git_commit": "c9ed11c077e8c93a06c4e6958f9c3b60532e4928",
+  "git_dirty": true,
+  "pyscf_version": "2.14.0",
+  "numpy_version": "1.26.4",
+  "scipy_version": "1.10.1",
+  "matplotlib_version": "3.8.4",
+  "python_version": "3.11.5",
+  "env_threads": {
+    "OMP_NUM_THREADS": "4",
+    "OPENBLAS_NUM_THREADS": "4",
+    "VECLIB_MAXIMUM_THREADS": "4",
+    "MKL_NUM_THREADS": "4"
+  },
+  "ref_step_bohr": 0.0003,
+  "total_wall_s": 1166.784,
+  "direct_api_verification": {
+    "system": "LiH_2x2x2",
+    "step_bohr": 0.001,
+    "direct_wall_s": 23.243,
+    "max_abs_diff_de_scf": 0.0,
+    "max_abs_diff_de_corr": 0.0,
+    "max_abs_diff_de_tot": 0.0
+  }
+}
