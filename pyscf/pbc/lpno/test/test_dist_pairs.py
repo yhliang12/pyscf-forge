@@ -65,6 +65,7 @@ class DistantPairs(unittest.TestCase):
             yield KPNOMP2, 'refcell', dipole_mode
             yield KPNOMP2, 'pao', dipole_mode
             yield kdOSVMP2, 'refcell', dipole_mode
+            yield kdOSVMP2, 'pao', dipole_mode
 
     def _screen(self, m):
         '''Run the screening alone and return the DistantPairDensity it fills.'''
@@ -113,6 +114,14 @@ class DistantPairs(unittest.TestCase):
                     e_amplitudes = sum(pair_energy(m, t)
                                        for t in ('Strong pair', 'Weak pair', 'Dist pair'))
                     self.assertAlmostEqual(tr, -e_amplitudes, delta=PRECISION)
+
+    def test_screened_kdosv_pao_matches_refcell(self):
+        for dipole_mode in ('ewald', 'molecular'):
+            with self.subTest(dipole=dipole_mode):
+                m_ref = self._driver(kdOSVMP2, 'refcell', dipole_mode).run()
+                m_pao = self._driver(kdOSVMP2, 'pao', dipole_mode).run()
+                self.assertTrue(m_pao.pair_data.mask_dist.any())
+                self.assertAlmostEqual(m_pao.e_corr, m_ref.e_corr, delta=1e-10)
 
     def test_no_distant_pairs_no_prescreening_density(self):
         m = self._driver(KPNOMP2, 'refcell', 'ewald')

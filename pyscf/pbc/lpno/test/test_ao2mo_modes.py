@@ -19,18 +19,21 @@
 #         Timothy C. Berkelbach
 #
 
-"""incore and outcore pbc_ao2mo_mode paths give identical e_corr."""
+"""incore, outcore, and direct pbc_ao2mo_mode paths give identical e_corr."""
 import unittest
 import numpy as np
 from pyscf.pbc import gto, scf
-from pyscf.pbc.lpno import kdOSVMP2
+from pyscf.pbc.lpno import KPNOMP2, kdOSVMP2
 from pyscf.pbc.lpno.kpts2supcell import make_translation_symmetric_lo
 
 
-def _run(kmf, lo_coeff, kmesh, mode):
-    m = kdOSVMP2(kmf, lo_coeff, kmesh=kmesh)
+def _run(kmf, lo_coeff, kmesh, mode, cls=kdOSVMP2, osv_mode='refcell'):
+    m = cls(kmf, lo_coeff, kmesh=kmesh)
+    m.pbc_osv_mode = osv_mode
     m.pbc_ao2mo_mode = mode
     m.thresh_osv = 1e-9
+    if cls is KPNOMP2:
+        m.thresh_pno = 1e-9
     m.kernel()
     return m.e_corr
 
@@ -55,6 +58,15 @@ class AO2MOModes(unittest.TestCase):
     def test_incore_vs_outcore(self):
         e_outcore = _run(self.kmf, self.lo_coeff, self.kmesh, 'outcore')
         self.assertAlmostEqual(e_outcore, self.e_incore, delta=1e-8)
+
+    def test_direct_vs_incore_pao(self):
+        for cls in (KPNOMP2, kdOSVMP2):
+            with self.subTest(cls=cls.__name__):
+                e_direct = _run(self.kmf, self.lo_coeff, self.kmesh, 'direct',
+                                cls=cls, osv_mode='pao')
+                e_incore = _run(self.kmf, self.lo_coeff, self.kmesh, 'incore',
+                                cls=cls, osv_mode='pao')
+                self.assertAlmostEqual(e_direct, e_incore, delta=1e-10)
 
 
 if __name__ == '__main__':

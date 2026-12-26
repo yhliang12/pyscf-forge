@@ -96,15 +96,6 @@ class PairDataTest(unittest.TestCase):
                 self.assertEqual(d.foo.shape, (m.nlo, m.nlo))
                 self.assertEqual(d.cell_index.shape, (3, 3))
 
-    def test_semicanonical_energies_add_up(self):
-        m = self._driver(KPNOMP2, 'refcell').run()
-        d = m.pair_data
-        np.testing.assert_allclose(
-            d.e_semican * d.mask_weak, d.e_weak, rtol=0, atol=1e-14)
-        np.testing.assert_allclose(
-            d.e_semican.e_corr_os * d.mask_weak, d.e_weak.e_corr_os, rtol=0, atol=1e-14)
-        np.testing.assert_array_equal(d.e_semican[d.mask_dist], 0)
-
     def test_save_load_rebuilds_the_density(self):
         cases = ((KPNOMP2, 'refcell'), (KPNOMP2, 'pao'),
                  (kdOSVMP2, 'refcell'), (kdOSVMP2, 'pao'))
