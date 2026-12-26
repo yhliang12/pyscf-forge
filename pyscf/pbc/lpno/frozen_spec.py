@@ -57,9 +57,11 @@ class FrozenLocalSpec:
         nosv : OSV count of each reference-cell LO (thresh_osv)
         npsv : dimension of the joint OSV space of each pair
             (thresh_psv_lindep), 0 where none was built. KPNOMP2 only.
-        npno : dimension of the final basis of each strong pair, and of each
-            promoted pair that was compressed like a strong one (thresh_pno,
-            thresh_pno_ene), 0 elsewhere. KPNOMP2 only.
+        mask_compressed : the strong pairs, and the promoted pairs above
+            thresh_weakpair, which get PNOs as well. KPNOMP2 only.
+        npno : dimension of the final basis of each pair in mask_compressed
+            (thresh_pno, thresh_pno_ene), 0 elsewhere. KPNOMP2 only.
+        pno_truncation : whether thresh_pno was set. KPNOMP2 only.
         pao_atom_domains : supercell atoms of the PAO domain of each
             reference-cell LO. PAO mode only.
         pao_ao_mask : supercell AOs whose PAO is kept. PAO mode only.
@@ -76,7 +78,9 @@ class FrozenLocalSpec:
     mask_foo: np.ndarray
     nosv: np.ndarray
     npsv: Optional[np.ndarray] = None
+    mask_compressed: Optional[np.ndarray] = None
     npno: Optional[np.ndarray] = None
+    pno_truncation: Optional[bool] = None
     pao_atom_domains: Optional[List[np.ndarray]] = None
     pao_ao_mask: Optional[np.ndarray] = None
     npao: Optional[np.ndarray] = None
@@ -94,7 +98,11 @@ class FrozenLocalSpec:
                 pao_ao_mask=mp._pao.ao2pao_map >= 0,
                 npao=np.array(osv.npao))
         if _kind(mp) == 'pno':
-            optional.update(npsv=pair_domain.npsv_joint.copy(), npno=pair_domain.npsv.copy())
+            optional.update(
+                npsv=pair_domain.npsv_joint.copy(),
+                mask_compressed=pair_domain.pair_mask_compressed.copy(),
+                npno=pair_domain.npsv.copy(),
+                pno_truncation=mp.thresh_pno is not None)
         return cls(
             kind=_kind(mp),
             pbc_osv_mode=mp.pbc_osv_mode,
@@ -117,15 +125,34 @@ class FrozenLocalSpec:
             if ours != theirs:
                 raise ValueError(f'frozen_spec does not match this driver: {name} is '
                                  f'{ours} in the spec and {theirs} here.')
-        if self.kind == 'pno' and self._compressed_diagonal() != bool(mp.compress_diagpair):
-            raise ValueError('frozen_spec does not match this driver: compress_diagpair differs.')
+        if self.kind == 'pno':
+            self._check_pno_settings(mp)
+        if self.pbc_osv_mode == 'pao':
+            self._check_pao_domains(len(mp._cell_sub), mp._kscf.cell)
         if (mp.thresh_coupling or 0) > 0 and getattr(mp, 'kappa', None) is None:
             raise NotImplementedError(
                 'frozen_spec does not cover the terms that thresh_coupling drops. '
                 'Set thresh_coupling = 0.')
 
-    def _compressed_diagonal(self):
-        return bool(np.diagonal(self.npsv).any())
+    def _check_pno_settings(self, mp):
+        if bool(np.diagonal(self.npsv).any()) != bool(mp.compress_diagpair):
+            raise ValueError('frozen_spec does not match this driver: compress_diagpair differs.')
+        if self.pno_truncation != (mp.thresh_pno is not None):
+            raise ValueError('frozen_spec does not match this driver: thresh_pno is None '
+                             'in one of the two runs only.')
+        if mp.kappa is not None and self.mask_promoted.any():
+            raise ValueError('frozen_spec does not match this driver: it has promoted pairs, '
+                             'which a run with kappa does not couple.')
+
+    def _check_pao_domains(self, ncell, cell):
+        if self.pao_ao_mask.shape != (ncell * cell.nao_nr(),):
+            raise ValueError(f'frozen_spec does not match this driver: it has '
+                             f'{self.pao_ao_mask.size} supercell AOs, and there are '
+                             f'{ncell * cell.nao_nr()} here.')
+        atoms = np.concatenate(self.pao_atom_domains)
+        if atoms.size and not 0 <= atoms.min() <= atoms.max() < ncell * cell.natm:
+            raise ValueError('frozen_spec does not match this driver: a PAO domain has an atom '
+                             f'outside the {ncell * cell.natm} supercell atoms.')
 
 
 def _kind(mp):

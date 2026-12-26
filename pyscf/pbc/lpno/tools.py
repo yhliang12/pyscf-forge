@@ -64,9 +64,13 @@ def pseudocano(vir_energy, vact):
 
 def leading_canonical_orth(s, nkeep):
     '''Canonical orthogonalization on the ``nkeep`` largest eigenvalues of the normalized ``s``.'''
+    if not 0 <= nkeep <= len(s):
+        raise ValueError(f'Cannot keep {nkeep} of {len(s)} functions.')
     normlz = np.diag(s)**-0.5
     w, v = np.linalg.eigh(normlz[:, None] * s * normlz)
     first = len(w) - nkeep
+    if nkeep > 0 and w[first] <= 0:
+        raise RuntimeError(f'The overlap has fewer than {nkeep} positive eigenvalues.')
     return normlz[:, None] * v[:, first:] / np.sqrt(w[first:])
 
 

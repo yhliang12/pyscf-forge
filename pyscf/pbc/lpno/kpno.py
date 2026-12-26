@@ -392,6 +392,8 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
         return pair_domain
 
     def _should_promote_screened(self, pair_mask):
+        if self.frozen_spec is not None:
+            return bool(self.frozen_spec.mask_promoted.any())
         if not bool(np.any(~pair_mask)):
             return False
         promote = bool(getattr(self, 'promote_screened_pairs', False))

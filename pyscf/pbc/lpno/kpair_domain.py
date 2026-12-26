@@ -382,7 +382,7 @@ class PSVPairCollector:
 
     def _is_weak(self, i, j, eij_psv, partner_strong):
         if self.frozen_spec is not None:
-            return self.frozen_spec.npno[i, j] == 0
+            return not self.frozen_spec.mask_compressed[i, j]
         return abs(eij_psv) < self.thresh_weakpair and not partner_strong
 
     def finish_pair(self, i, j, fac, epsv, wpsv, Kpsv):
@@ -974,6 +974,9 @@ class PairDomain_kPNO(lib.StreamObject):
             its PSV domain. Diagonal pairs that are not compressed have none.
         epair_pno :
             Energy lost by truncating the PSVs to PNOs, for strong pairs.
+        pair_mask_compressed :
+            Pairs classified as strong when they were built. The drivers later
+            remove the promoted distant pairs from ``pair_mask_strong``.
         npsv_joint :
             Dimension of the PSV domain of every pair that was built, before
             the PNO truncation.
@@ -1025,6 +1028,7 @@ class PairDomain_kPNO(lib.StreamObject):
         self.epair_psv = None
 
         self.build()
+        self.pair_mask_compressed = self.pair_mask_strong
 
     def build(self):
         builder = get_kpsv_eri
