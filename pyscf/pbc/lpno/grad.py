@@ -35,10 +35,11 @@ MIN_LO_OVERLAP = 0.9
 
 
 def displace_cell(cell, coords):
-    """Copy of ``cell`` with the atoms at ``coords`` (Bohr) and the same lattice."""
+    """Copy of ``cell`` with the atoms at ``coords`` (Bohr), the same lattice and no symmetry."""
     new = cell.set_geom_(np.asarray(coords) / _length_in_au(cell.unit), inplace=False)
     new.fractional = False
     new.space_group_symmetry = False
+    new.symm_orb = new.irrep_id = None
     return new
 
 
@@ -52,8 +53,12 @@ def displace_df(with_df, cell):
 
 
 def displace_kpts(kpts, cell):
-    """The k-points ``kpts`` with the same time-reversal symmetry for ``cell``."""
-    return libkpts.make_kpts(cell, kpts=kpts.kpts, time_reversal_symmetry=kpts.time_reversal)
+    """The full mesh of ``kpts`` for ``cell``, reduced by time-reversal symmetry only.
+
+    A displacement breaks the space group, whose inversion may stand in for
+    time reversal in ``kpts``.
+    """
+    return libkpts.make_kpts(cell, kpts=kpts.kpts, time_reversal_symmetry=True)
 
 
 def displace_scf(kmf, cell):
@@ -65,6 +70,7 @@ def displace_scf(kmf, cell):
     symmetric = isinstance(kmf.kpts, libkpts.KPoints)
     if symmetric:
         new.kpts = displace_kpts(kmf.kpts, cell)
+        new.use_ao_symmetry = False
     new.reset(cell)
     new.with_df = displace_df(kmf.with_df, cell)
     if symmetric:
@@ -255,7 +261,10 @@ class Gradients(lib.StreamObject):
         return self.verbose if self.verbose >= logger.DEBUG else min(self.verbose, logger.WARN)
 
     def make_displaced_scf(self, coords, dm0=None):
-        """Converged KSCF object with the atoms at ``coords`` (Bohr)."""
+        """Converged KSCF object with the atoms at ``coords`` (Bohr).
+
+        ``dm0`` is a density matrix on the full k-point mesh.
+        """
         ref = self.base._kscf_input
         cell = displace_cell(self.cell, coords)
         cell.verbose = self._quiet()
@@ -263,6 +272,8 @@ class Gradients(lib.StreamObject):
         kmf.verbose = kmf.with_df.verbose = cell.verbose
         kmf.conv_tol = min(ref.conv_tol, self.scf_conv_tol)
         kmf.conv_tol_grad = min(ref.conv_tol_grad or np.inf, self.scf_conv_tol_grad)
+        if dm0 is not None and isinstance(kmf.kpts, libkpts.KPoints):
+            dm0 = np.asarray(dm0)[kmf.kpts.ibz2bz]
         kmf.kernel(dm0=dm0)
         if not kmf.converged:
             raise RuntimeError('A displaced KSCF run did not converge.')
@@ -300,7 +311,7 @@ class Gradients(lib.StreamObject):
         if not mp.converged:
             raise RuntimeError('The reference local MP2 run is not converged.')
         frozen_spec = mp.export_frozen_spec() if self.frozen_domains else mp.frozen_spec
-        dm0 = mp._kscf_input.make_rdm1()
+        dm0 = np.asarray(mp._kscf.make_rdm1())
         coords = self.cell.atom_coords()
         if atmlst is None:
             atmlst = range(len(coords)) if self.atmlst is None else self.atmlst
