@@ -31,7 +31,12 @@ from pyscf.pbc.lpno import tools
 einsum = lib.einsum
 
 
-def get_pno1(vij, tij, ev, thresh=None, pct_occ=None, thresh_ene=0.9, ieqj=False, return_occ=False):
+def get_pno1(vij, tij, ev, thresh=None, pct_occ=None, thresh_ene=0.9, ieqj=False, return_occ=False,
+             npno=None):
+    '''Pseudocanonical PNOs of a pair from its semicanonical amplitudes ``tij``.
+
+    ``npno`` fixes the number of PNOs and overrides ``thresh``, ``pct_occ`` and ``thresh_ene``.
+    '''
     tij_tld = 2*tij - tij.T
     dij = (lib.dot(tij_tld.T.conj(), tij) + lib.dot(tij_tld, tij.T.conj()))
     if ieqj:
@@ -43,13 +48,16 @@ def get_pno1(vij, tij, ev, thresh=None, pct_occ=None, thresh_ene=0.9, ieqj=False
     order = np.argsort(n)[::-1]
     n = n[order]
     v = v[:, order]
-    if thresh is not None:
+    if npno is not None:
+        nkeep = min(npno, ntot)
+        thresh_ene = None
+    elif thresh is not None:
         nkeep = np.count_nonzero(n > thresh)
     elif pct_occ is not None:
         nkeep = tools.count_natorb_by_fraction(n, pct_occ)
     else:
         raise ValueError
-    if nkeep == 0 and ntot > 0 and n[0] > 0:
+    if npno is None and nkeep == 0 and ntot > 0 and n[0] > 0:
         nkeep = 1
 
     Epsv_d = 2 * einsum('ab,ab->', vij, tij).real

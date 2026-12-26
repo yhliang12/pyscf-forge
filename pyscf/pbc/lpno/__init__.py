@@ -24,5 +24,7 @@ from .kpno import KPNOMP2
 from .kdosv import kdOSVMP2
 from .kpts2supcell import make_lo_kpipek
 from .kscdm import make_lo_kscdm
+from .frozen_spec import FrozenLocalSpec
 
-__all__ = ['KPNOMP2', 'kdOSVMP2', 'make_lo_kpipek', 'make_lo_kscdm']
+__all__ = ['KPNOMP2', 'kdOSVMP2', 'make_lo_kpipek', 'make_lo_kscdm',
+           'FrozenLocalSpec']

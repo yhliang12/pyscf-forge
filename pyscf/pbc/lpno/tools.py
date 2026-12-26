@@ -62,8 +62,24 @@ def pseudocano(vir_energy, vact):
     return eact, vact
 
 
-def safe_eigh(f, s, lindep_thr=1e-6):
-    x = canonical_orth_(s, lindep_thr)
+def leading_canonical_orth(s, nkeep):
+    '''Canonical orthogonalization on the ``nkeep`` largest eigenvalues of the normalized ``s``.'''
+    normlz = np.diag(s)**-0.5
+    w, v = np.linalg.eigh(normlz[:, None] * s * normlz)
+    first = len(w) - nkeep
+    return normlz[:, None] * v[:, first:] / np.sqrt(w[first:])
+
+
+def safe_eigh(f, s, lindep_thr=1e-6, nkeep=None):
+    '''Eigenpairs of ``f`` in the metric ``s``.
+
+    Overlap eigenvalues below ``lindep_thr`` are dropped, or all but the
+    ``nkeep`` largest if ``nkeep`` is given.
+    '''
+    if nkeep is None:
+        x = canonical_orth_(s, lindep_thr)
+    else:
+        x = leading_canonical_orth(s, nkeep)
     forth = reduce(lib.dot, (x.T.conj(), f, x))
     e, u = np.linalg.eigh(forth)
     return e, lib.dot(x, u)

@@ -225,7 +225,7 @@ def _get_periodic_pair_index(owner):
     return pair_index
 
 
-def residual_ovlp_mask(pair_index, foo, thresh_foo, target_mask, source_mask,
+def residual_ovlp_mask(pair_index, foo_mask, target_mask, source_mask,
                        pair_mask_full):
     """Extend lower-triangle ``pair_mask_full`` with OSV overlaps needed by residuals.
 
@@ -237,7 +237,6 @@ def residual_ovlp_mask(pair_index, foo, thresh_foo, target_mask, source_mask,
     ovlp_mask = pair_mask_full.copy()
     if np.all(source_mask):
         return ovlp_mask
-    foo_mask = np.abs(foo) > thresh_foo
     near_i, near_j = np.where(target_mask)
     for i, j in zip(near_i, near_j):
         i, j = int(i), int(j)
@@ -312,11 +311,13 @@ class PSVPairCollector:
 
     A pair is weak if its PSV energy is below ``thresh_weakpair`` and its swap
     partner is not strong. A weak pair whose partner is still to come is held,
-    and is compressed if the partner turns out to be strong.
+    and is compressed if the partner turns out to be strong. A ``frozen_spec``
+    overrides this classification and the PNO truncation.
     """
 
     def __init__(self, osv, pair_mask, occ_energy, pno_param, nlo_per_cell, nlo,
-                 thresh_weakpair, with_ex_ene, keep_weak_domains, kappa, pair_index):
+                 thresh_weakpair, with_ex_ene, keep_weak_domains, kappa, pair_index,
+                 frozen_spec=None):
         self.osv = osv
         self.pair_mask = pair_mask
         self.occ_energy = occ_energy
@@ -326,7 +327,9 @@ class PSVPairCollector:
         self.keep_weak_domains = keep_weak_domains
         self.kappa = kappa
         self.pair_index = pair_index
+        self.frozen_spec = frozen_spec
 
+        self.npsv = np.zeros((nlo_per_cell, nlo), dtype=int)
         self.strong_pair_mask = np.zeros((nlo_per_cell, nlo), dtype=bool)
         self.es = [{} for _ in range(nlo_per_cell)]
         self.ws = [{} for _ in range(nlo_per_cell)]
@@ -351,7 +354,8 @@ class PSVPairCollector:
             return
 
         occ_energy = self.occ_energy
-        epno, upno = get_pno1(k_pno_in, t2psv, epsv, ieqj=(i == j), **self.pno_param)
+        npno = None if self.frozen_spec is None else self.frozen_spec.npno[i, j]
+        epno, upno = get_pno1(k_pno_in, t2psv, epsv, ieqj=(i == j), npno=npno, **self.pno_param)
 
         wpno = lib.dot(wpsv, upno)
         Kpno = reduce(lib.dot, (upno.T.conj(), Kpsv, upno))
@@ -376,7 +380,13 @@ class PSVPairCollector:
 
         self.es[i][j], self.ws[i][j], self.Ks[i][j] = epno, wpno, Kpno
 
+    def _is_weak(self, i, j, eij_psv, partner_strong):
+        if self.frozen_spec is not None:
+            return self.frozen_spec.npno[i, j] == 0
+        return abs(eij_psv) < self.thresh_weakpair and not partner_strong
+
     def finish_pair(self, i, j, fac, epsv, wpsv, Kpsv):
+        self.npsv[i, j] = epsv.size
         occ_energy = self.occ_energy
         if self.kappa is None:
             t2psv = Kpsv / (occ_energy[i] + occ_energy[j] - (epsv[:, None] + epsv))
@@ -402,7 +412,7 @@ class PSVPairCollector:
         pair_index = self.pair_index
         swap = pair_index.swap_ref_pair(i, j) if pair_index is not None else None
         partner_strong = swap is not None and bool(self.strong_pair_mask[swap])
-        if abs(eij_psv) < self.thresh_weakpair and not partner_strong:
+        if self._is_weak(i, j, eij_psv, partner_strong):
             self.strong_pair_mask[i, j] = False
             if swap is not None and swap in deferred_weak:
                 rec = deferred_weak.pop(swap)
@@ -424,7 +434,7 @@ class PSVPairCollector:
             self.compress_strong(swap[0], swap[1], *rec)
 
     def results(self):
-        """Return ``(strong_pair_mask, es, ws, Ks, epair_psv, epair_pno)``."""
+        """Return ``(strong_pair_mask, es, ws, Ks, epair_psv, epair_pno, npsv)``."""
         if self.keep_weak_domains:
             for (i, j), rec in self.deferred_weak.items():
                 self.es[i][j], self.ws[i][j], self.Ks[i][j] = rec[1], rec[2], rec[3]
@@ -440,7 +450,13 @@ class PSVPairCollector:
             e_corr_ss=self.epair_pno_ss,
             e_corr_os=self.epair_pno_os,
         )
-        return self.strong_pair_mask, self.es, self.ws, self.Ks, epair_psv, epair_pno
+        return (self.strong_pair_mask, self.es, self.ws, self.Ks, epair_psv, epair_pno,
+                self.npsv)
+
+
+def frozen_npsv(frozen_spec, i, j):
+    """Dimension of the joint OSV space of pair (i, j) in ``frozen_spec``, or None without one."""
+    return None if frozen_spec is None else frozen_spec.npsv[i, j]
 
 
 def get_kpsv_eri(
@@ -459,6 +475,7 @@ def get_kpsv_eri(
     keep_weak_domains=False,
     kappa=None,
     pair_index=None,
+    frozen_spec=None,
 ):
     """
     Calculate PSV/PNO ERIs for k-point calculations by looping over reference
@@ -467,7 +484,8 @@ def get_kpsv_eri(
     nosv = osv.nosv
     pairs = PSVPairCollector(
         osv, pair_mask, occ_energy, pno_param, nlo_per_cell, nlo,
-        thresh_weakpair, with_ex_ene, keep_weak_domains, kappa, pair_index)
+        thresh_weakpair, with_ex_ene, keep_weak_domains, kappa, pair_index,
+        frozen_spec)
 
     for i in range(nlo_per_cell):
         ivLR, ivLI = eris.get_occ_blk(i, i + 1)
@@ -504,7 +522,8 @@ def get_kpsv_eri(
                 f[: nosv[i], nosv[i] :] = f_ij.T.conj()
                 f[nosv[i] :, : nosv[i]] = f_ij
 
-            epsv, wpsv = safe_eigh(f, s, lindep_thr=thresh_psv_lindep)
+            epsv, wpsv = safe_eigh(f, s, lindep_thr=thresh_psv_lindep,
+                                   nkeep=frozen_npsv(frozen_spec, i, j))
             pair_data.append((j, fac, epsv, wpsv))
 
         for j, fac, epsv, wpsv in pair_data:
@@ -686,6 +705,7 @@ def pair_dipole_energies(mp, osv, on_dist=None):
 
     Pairs with centers closer than ``MIN_DIPOLE_DISTANCE`` Bohr have no valid
     dipole expansion. They are always near, and their energy is left at zero.
+    ``mp.frozen_spec`` replaces both criteria by the distant pairs that it holds.
     A pair and its swap partner are evaluated once. ``on_dist`` is called as
     ``on_dist(i, j, t, v, denom)`` for every distant pair, both orders included.
 
@@ -708,7 +728,11 @@ def pair_dipole_energies(mp, osv, on_dist=None):
     all_centers = (geometry.translations[:, None] + centers).reshape(nlo, 3)
     Rvecpair = minimum_image_vectors(centers[:, None] - all_centers, geometry.a)
     Rpair = np.linalg.norm(Rvecpair, axis=-1)
-    near_mask = pair_index.symmetrize_ref_pair_mask(Rpair < MIN_DIPOLE_DISTANCE)
+    frozen_spec = mp.frozen_spec
+    if frozen_spec is None:
+        near_mask = pair_index.symmetrize_ref_pair_mask(Rpair < MIN_DIPOLE_DISTANCE)
+    else:
+        near_mask = ~frozen_spec.mask_dist
     epair = np.zeros_like(Rpair)
 
     if mp.dipole_mode == 'ewald':
@@ -731,7 +755,7 @@ def pair_dipole_energies(mp, osv, on_dist=None):
             t = -v * kappa_amp_factor(-denom, kappa)
             v = v * kappa_damp(-denom, kappa)
         epair[i, j] = epair[swap] = 4 * np.sum(t * v)
-        if abs(epair[i, j]) > mp.thresh_distpair:
+        if frozen_spec is None and abs(epair[i, j]) > mp.thresh_distpair:
             near_mask[i, j] = near_mask[swap] = True
         elif on_dist is not None:
             on_dist(i, j, t, v, denom)
@@ -743,7 +767,8 @@ def pair_dipole_energies(mp, osv, on_dist=None):
 def screen_pairs(mp, osv):
     """Near-pair mask and the dipole-model energies of the distant pairs.
 
-    Every pair is near if ``mp.thresh_distpair`` is None or not positive. With
+    Every pair is near if ``mp.thresh_distpair`` is None or not positive, or
+    if ``mp.frozen_spec`` holds no distant pair. With
     ``mp.keep_pair_data``, ``mp._dist_density`` collects the density of the
     distant pairs.
     """
@@ -751,7 +776,11 @@ def screen_pairs(mp, osv):
     pair_index = mp._get_pair_index()
     shape = (pair_index.nlo_per_cell, pair_index.nlo)
     mp._dist_density = None
-    if mp.thresh_distpair is None or mp.thresh_distpair <= 0:
+    if mp.frozen_spec is None:
+        all_near = mp.thresh_distpair is None or mp.thresh_distpair <= 0
+    else:
+        all_near = not mp.frozen_spec.mask_dist.any()
+    if all_near:
         epair, near_mask = np.zeros(shape), np.ones(shape, dtype=bool)
     else:
         mp._dist_density = make_dist_density(mp, osv)
@@ -945,6 +974,9 @@ class PairDomain_kPNO(lib.StreamObject):
             its PSV domain. Diagonal pairs that are not compressed have none.
         epair_pno :
             Energy lost by truncating the PSVs to PNOs, for strong pairs.
+        npsv_joint :
+            Dimension of the PSV domain of every pair that was built, before
+            the PNO truncation.
     """
     residual_plans = None
 
@@ -965,6 +997,7 @@ class PairDomain_kPNO(lib.StreamObject):
         cell_sub=None,
         keep_weak_domains=False,
         kappa=None,
+        frozen_spec=None,
     ):
         self.osv = osv
         self.eris = eris
@@ -982,6 +1015,7 @@ class PairDomain_kPNO(lib.StreamObject):
         self.pair_index = PeriodicPairIndex(nlo_per_cell, nlo, cell_sub)
         self.keep_weak_domains = keep_weak_domains
         self.kappa = kappa
+        self.frozen_spec = frozen_spec
 
         self.e = None
         self.w = None
@@ -1001,6 +1035,7 @@ class PairDomain_kPNO(lib.StreamObject):
             self.K,
             self.epair_psv,
             self.epair_pno,
+            self.npsv_joint,
         ) = builder(
             self.osv,
             self.eris,
@@ -1017,6 +1052,7 @@ class PairDomain_kPNO(lib.StreamObject):
             keep_weak_domains=self.keep_weak_domains,
             kappa=self.kappa,
             pair_index=self.pair_index,
+            frozen_spec=self.frozen_spec,
         )
 
         self.epair_psv_ss = self.epair_psv.e_corr_ss

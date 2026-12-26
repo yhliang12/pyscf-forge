@@ -77,6 +77,8 @@ def _supercell_virtuals(mp):
 
 
 def _reference_atom_domains(mp, mol, s1e, kmesh=None):
+    if mp.frozen_spec is not None:
+        return mp.frozen_spec.pao_atom_domains
     if mp.pbc_pao_domain_mode == "full":
         return None
     return kpao_mod.reference_atom_domains(
@@ -90,6 +92,10 @@ def _reference_atom_domains(mp, mol, s1e, kmesh=None):
         principal_thr=getattr(mp, "pbc_pao_principal_thresh", 0.99),
         kmesh=kmesh,
     )
+
+
+def _frozen_ao_mask(mp):
+    return None if mp.frozen_spec is None else mp.frozen_spec.pao_ao_mask
 
 
 def _make_pao_kspace(mp):
@@ -106,6 +112,7 @@ def _make_pao_kspace(mp):
         kmf=mp._kscf,
         kmesh=kmesh,
         supercell_ref=partial(_supercell_virtuals, mp),
+        ao_mask=_frozen_ao_mask(mp),
     )
 
 
@@ -129,6 +136,7 @@ def make_pao_full(mp):
         vir_energy=vir_energy,
         ref_atom_domains=_reference_atom_domains(mp, mp.cell, mp.s1e),
         s1e=mp.s1e,
+        ao_mask=_frozen_ao_mask(mp),
     )
 
 
@@ -149,6 +157,8 @@ def make_osv(mp, eris, moe_lo, thresh_osv=None):
         "nlo": mp.nlo,
         "kappa": getattr(mp, "kappa", None),
     })
+    if mp.frozen_spec is not None:
+        osv_param.update(nosv=mp.frozen_spec.nosv, npao=mp.frozen_spec.npao)
     osv = kpao_mod.PeriodicPAOBasisOSV(
         eris, moe_lo, pao, osv_param, verbose=mp.verbose)
     summarize_domain(osv.nosv, log, "PAO-basis OSV domain size")
@@ -171,7 +181,7 @@ def zero_pair_energy(mp):
 
 def make_pair_screen(mp, osv):
     """Return the PAO near-pair mask and the distant-pair energy estimate."""
-    if mp.pbc_pao_pair_screening:
+    if mp.pbc_pao_pair_screening or mp.frozen_spec is not None:
         return mp.screen_pairs(osv)
     mp._dist_density = None
     return full_pair_mask(mp), zero_pair_energy(mp)
@@ -220,8 +230,7 @@ def make_kdosv_pair_domain(mp, eris, osv, timer, cput2, log, owns_eris=True):
     pair_mask = pair_work["pair_mask"]
     ovlp_mask = pd_mod.residual_ovlp_mask(
         mp._get_pair_index(),
-        mp.foo,
-        getattr(mp, "thresh_foo", 1e-5),
+        mp.get_foo_mask(),
         pair_mask,
         pair_mask,
         pair_work["pair_mask_full"],
@@ -277,8 +286,7 @@ def make_kpno_pair_domain(mp, eris, osv, timer, cput2, log, owns_eris=True):
 
     ovlp_mask = pd_mod.residual_ovlp_mask(
         mp._get_pair_index(),
-        mp.foo,
-        getattr(mp, "thresh_foo", 1e-5),
+        mp.get_foo_mask(),
         pair_mask,
         pair_mask_residual,
         pair_mask_full,
@@ -304,6 +312,7 @@ def make_kpno_pair_domain(mp, eris, osv, timer, cput2, log, owns_eris=True):
         cell_sub=mp._cell_sub,
         keep_weak_domains=pair_work["use_closure"] or mp.keep_pair_data,
         kappa=getattr(mp, "kappa", None),
+        frozen_spec=mp.frozen_spec,
     )
 
     if owns_eris:

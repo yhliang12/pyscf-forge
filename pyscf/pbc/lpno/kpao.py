@@ -225,6 +225,8 @@ class PeriodicPAO:
     AO offsets, so a ``SupercellGeometry`` is enough. ``supercell_ref`` is a
     function returning the supercell ``(vir_coeff, s1e)``, called only when the
     PAOs are projected on the supercell canonical virtual orbitals.
+
+    ``ao_mask`` selects the supercell AOs whose PAOs are kept, in place of ``norm_thr``.
     """
 
     def __init__(
@@ -242,8 +244,10 @@ class PeriodicPAO:
         kmf=None,
         kmesh=None,
         supercell_ref=None,
+        ao_mask=None,
     ):
         self.mol = mol
+        self._ao_mask = ao_mask
         self._supercell_ref = supercell_ref
         self._s1e = s1e
         self.nlo_per_cell = int(nlo_per_cell)
@@ -313,7 +317,7 @@ class PeriodicPAO:
             norm2 += np.einsum("mp,mn,np->p", pk.conj(), s_k[k], pk).real / nkpts
 
         norms = np.sqrt(np.maximum(norm2, 0.0))
-        keep = norms >= norm_thr
+        keep = norms >= norm_thr if self._ao_mask is None else self._ao_mask[:nao_cell]
         npao_cell = int(np.count_nonzero(keep))
         ao2pao_cell = np.full(nao_cell, -1, dtype=np.int32)
         ao2pao_cell[keep] = np.arange(npao_cell, dtype=np.int32)
@@ -375,7 +379,7 @@ class PeriodicPAO:
         else:
             vir_s = lib.dot(vir_coeff.T.conj(), s1e)
             norm = np.linalg.norm(vir_s, axis=0)
-            pao_idx = np.where(norm > norm_thr)[0]
+            pao_idx = np.where(norm > norm_thr if self._ao_mask is None else self._ao_mask)[0]
             self.ao2pao_map = np.full(norm.size, -1, dtype=np.int32)
             self.ao2pao_map[pao_idx] = np.arange(pao_idx.size)
             pao2vir = vir_s[:, pao_idx] / norm[pao_idx]
@@ -624,7 +628,12 @@ class PeriodicPAO:
 
 
 class PeriodicPAOBasisOSV:
-    """Periodic OSVs whose coefficient rows are local PAO-domain functions."""
+    """Periodic OSVs whose coefficient rows are local PAO-domain functions.
+
+    ``npao[i]`` is the rank of the PAO domain of reference-cell orbital ``i``.
+    ``osv_param`` can fix these ranks with ``npao`` and the OSV counts with
+    ``nosv``. Otherwise they follow ``lindep_thr``, ``thresh`` and ``pct_occ``.
+    """
 
     def __init__(self, eris, occ_energy, pao, osv_param=None, verbose=None):
         if osv_param is None:
@@ -660,6 +669,11 @@ class PeriodicPAOBasisOSV:
         }
         ref_es = []
         ref_us = []
+        nosv = osv_param.get("nosv")
+        nosv = [None] * self.nlo_per_cell if nosv is None else nosv
+        npao = osv_param.get("npao")
+        npao = [None] * self.nlo_per_cell if npao is None else npao
+        self.npao = []
         log.info(
             "Building PAO-basis OSVs for %d reference-cell orbitals",
             self.nlo_per_cell,
@@ -676,7 +690,9 @@ class PeriodicPAOBasisOSV:
                     self.pao.get_orbital_pao_fock(i_ref),
                     self.pao.get_orbital_pao_ovlp(i_ref),
                     self.lindep_thr,
+                    nkeep=npao[i_ref],
                 )
+                self.npao.append(len(epao))
                 epao_list.append(epao)
                 xcano_list.append(xcano)
                 dom_cl.append(divmod(self.pao.get_pao_idx(i_ref), npao_cell))
@@ -700,6 +716,7 @@ class PeriodicPAOBasisOSV:
                     self.occ_energy[i_ref],
                     epao_list[i_ref],
                     vii_list[i_ref],
+                    nosv=nosv[i_ref],
                     **param,
                 )
                 ref_es.append(e1)
@@ -710,7 +727,9 @@ class PeriodicPAOBasisOSV:
                     self.pao.get_orbital_pao_fock(i_ref),
                     self.pao.get_orbital_pao_ovlp(i_ref),
                     self.lindep_thr,
+                    nkeep=npao[i_ref],
                 )
+                self.npao.append(len(epao))
                 pao2vir = self.pao.get_orbital_pao2vir_coeff(i_ref)
                 if pao2vir.shape[1] != xcano.shape[0]:
                     raise ValueError(
@@ -724,7 +743,7 @@ class PeriodicPAOBasisOSV:
                 zdotCNtoR(ivLR, ivLI, ivLR.T, ivLI.T, cR=vii)
 
                 e1, u1_pcpao = get_osv1(
-                    self.occ_energy[i_ref], epao, vii, **param)
+                    self.occ_energy[i_ref], epao, vii, nosv=nosv[i_ref], **param)
                 ref_es.append(e1)
                 ref_us.append(lib.dot(xcano, u1_pcpao))
 

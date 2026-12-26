@@ -31,6 +31,7 @@ from pyscf.pbc.lpno.kpair_domain import (
     PairDomain_kdOSV,
     PeriodicPairIndex,
     PSVPairCollector,
+    frozen_npsv,
 )
 from pyscf.pbc.lpno.tools import safe_eigh
 
@@ -217,7 +218,8 @@ def get_kdosv_eris_pao_projected(
     return K, J
 
 
-def _build_kpsv_eri_pao_direct(osv, eris, pao, pair_mask, thresh_psv_lindep, compress_diagpair):
+def _build_kpsv_eri_pao_direct(osv, eris, pao, pair_mask, thresh_psv_lindep, compress_diagpair,
+                               frozen_spec=None):
     """Stream q-blocks from ``eris`` to build the PSV-basis K blocks of every masked pair.
 
     Returns the uncompressed diagonal pairs ``i``, the pair domains
@@ -262,7 +264,8 @@ def _build_kpsv_eri_pao_direct(osv, eris, pao, pair_mask, thresh_psv_lindep, com
                 f[:nosv[i], nosv[i]:] = f_ij.T.conj()
                 f[nosv[i]:, :nosv[i]] = f_ij
 
-            epsv, wpsv = safe_eigh(f, s, lindep_thr=thresh_psv_lindep)
+            epsv, wpsv = safe_eigh(f, s, lindep_thr=thresh_psv_lindep,
+                                   nkeep=frozen_npsv(frozen_spec, i, j))
             npsv = epsv.shape[0]
             psv_pairs.append((i, j, fac, epsv, wpsv))
             kpsv_map[(i, j)] = np.zeros((npsv, npsv), dtype=np.float64)
@@ -343,13 +346,15 @@ def get_kpsv_eri_pao_projected(
     keep_weak_domains=False,
     kappa=None,
     pair_index=None,
+    frozen_spec=None,
 ):
     """Build periodic PSV and PNO pair data from PAO-basis OSVs."""
     del vir_energy
     nosv = osv.nosv
     pairs = PSVPairCollector(
         osv, pair_mask, occ_energy, pno_param, nlo_per_cell, nlo,
-        thresh_weakpair, with_ex_ene, keep_weak_domains, kappa, pair_index)
+        thresh_weakpair, with_ex_ene, keep_weak_domains, kappa, pair_index,
+        frozen_spec)
     ref_projector_cache = {}
     orbital_block_cache = {}
 
@@ -371,7 +376,8 @@ def get_kpsv_eri_pao_projected(
 
     if hasattr(eris, "stream_pao_q") and getattr(pao, "_use_toeplitz", False):
         diag_uncompressed, psv_pairs, kpsv_map = _build_kpsv_eri_pao_direct(
-            osv, eris, pao, pair_mask, thresh_psv_lindep, compress_diagpair)
+            osv, eris, pao, pair_mask, thresh_psv_lindep, compress_diagpair,
+            frozen_spec)
 
         for i in diag_uncompressed:
             pairs.add_uncompressed_diagonal(i, kpsv_map.pop((i, i)))
@@ -413,7 +419,8 @@ def get_kpsv_eri_pao_projected(
                 f[:nosv[i], nosv[i]:] = f_ij.T.conj()
                 f[nosv[i]:, :nosv[i]] = f_ij
 
-            epsv, wpsv = safe_eigh(f, s, lindep_thr=thresh_psv_lindep)
+            epsv, wpsv = safe_eigh(f, s, lindep_thr=thresh_psv_lindep,
+                                   nkeep=frozen_npsv(frozen_spec, i, j))
             ni = nosv[i]
             if j_proj is None:
                 j_proj = orbital_projector(j)
@@ -497,6 +504,7 @@ class PairDomain_kPNO_PAOBasis(PairDomain_kPNO):
         cell_sub=None,
         keep_weak_domains=False,
         kappa=None,
+        frozen_spec=None,
     ):
         self.pao = pao
         super().__init__(
@@ -515,6 +523,7 @@ class PairDomain_kPNO_PAOBasis(PairDomain_kPNO):
             cell_sub=cell_sub,
             keep_weak_domains=keep_weak_domains,
             kappa=kappa,
+            frozen_spec=frozen_spec,
         )
 
     def build(self):
@@ -525,6 +534,7 @@ class PairDomain_kPNO_PAOBasis(PairDomain_kPNO):
             self.K,
             self.epair_psv,
             self.epair_pno,
+            self.npsv_joint,
         ) = get_kpsv_eri_pao_projected(
             self.osv,
             self.eris,
@@ -542,6 +552,7 @@ class PairDomain_kPNO_PAOBasis(PairDomain_kPNO):
             keep_weak_domains=self.keep_weak_domains,
             kappa=self.kappa,
             pair_index=self.pair_index,
+            frozen_spec=self.frozen_spec,
         )
 
         self.epair_psv_ss = self.epair_psv.e_corr_ss

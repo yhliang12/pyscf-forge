@@ -32,6 +32,7 @@ from pyscf.pbc.lpno.kkappa import solve_strong_pairs_kappa
 from pyscf.pbc.lpno.kref import KPointReferenceMixin
 from pyscf.pbc.lpno.kpair_domain import sum_periodic_pair_energy
 from pyscf.pbc.lpno.base import LocalMP2Base
+from pyscf.pbc.lpno.frozen_spec import FrozenLocalSpec
 from pyscf.pbc.lpno.tools import summarize_domain
 from pyscf.pbc.lpno import ao2mo as _pbc_ao2mo
 from pyscf.pbc.lpno import canonical
@@ -335,7 +336,7 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
 
         pair_mask_full = self._expand_pair_mask(pair_mask_domain)
         ovlp_mask = pd_mod.residual_ovlp_mask(
-            self._get_pair_index(), self.foo, self.thresh_foo,
+            self._get_pair_index(), self.get_foo_mask(),
             pair_mask, pair_mask_domain, pair_mask_full)
         osv.get_ovlp(pair_mask=ovlp_mask)
         osv.get_fock(pair_mask=pair_mask_full)
@@ -353,7 +354,8 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
                                       compress_diagpair=self.compress_diagpair,
                                       cell_sub=self._cell_sub,
                                       keep_weak_domains=promote_screened or self.keep_pair_data,
-                                      kappa=self.kappa)
+                                      kappa=self.kappa,
+                                      frozen_spec=self.frozen_spec)
 
         if owns_eris:
             self._clear_eris(eris)
@@ -403,9 +405,11 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
         return promote
 
     def _screened_promotion_mask(self, pair_mask, epair=None):
+        if self.frozen_spec is not None:
+            return pair_mask | self.frozen_spec.mask_promoted
         pair_mask_residual = pair_mask.copy()
         foo = self.foo
-        foo_mask = abs(foo) > self.thresh_foo
+        foo_mask = self.get_foo_mask()
         near_i, near_j = np.where(pair_mask)
         pair_index = self._get_pair_index()
 
@@ -462,6 +466,7 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
             's_ao': self.s1e,
             'kmesh': self.kmesh,
             'pair_index': self._get_pair_index(),
+            'nosv': None if self.frozen_spec is None else self.frozen_spec.nosv,
         }
 
     def _expand_pair_mask(self, pair_mask):
@@ -527,6 +532,7 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
 
         timer = {}
         pair_domain = self.make_pair_domain(eris=eris, timer=timer)
+        self._domain_spec = FrozenLocalSpec.from_pair_domain(self, pair_domain)
 
         cput1 = (logger.process_clock(), logger.perf_counter())
         need_t2 = bool(with_t2 or self.keep_pair_data)
@@ -822,7 +828,7 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
 
     def update_amp(self, t2, pair_domain):
         t2new = t2.copy()
-        foo_mask = abs(self.foo) > self.thresh_foo
+        foo_mask = self.get_foo_mask()
 
         if pair_domain.residual_plans is None:
             pair_domain.residual_plans = self._build_residual_plans(

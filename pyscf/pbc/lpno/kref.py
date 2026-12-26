@@ -226,6 +226,7 @@ class KPointReferenceMixin:
     def _init_kpoint_reference(self, kmf, lo_coeff, kmesh=None):
         """Set the k-point attributes and return ``lo_coeff`` as a real array."""
         check_density_fitting(kmf)
+        self._kscf_input = kmf
         kmf = _drop_placeholder_orbitals(_expand_trs_mf(kmf))
         if kmesh is None:
             kmesh = k2gamma.kpts_to_kmesh(kmf.cell, kmf.kpts)
@@ -375,9 +376,12 @@ class KPointReferenceMixin:
         ``lo_coeff`` must be real, orthonormal and translation-symmetric, and
         span the active occupied orbitals. Frozen virtual orbitals and
         overridden orbital energies must keep the translation symmetry.
+        ``frozen_spec`` must come from the same kind of run.
         An unconverged KSCF reference and unknown attributes only warn.
         """
         lib.StreamObject.check_sanity(self)
+        if self.frozen_spec is not None:
+            self.frozen_spec.check(self)
         if not self._kscf.converged:
             logger.warn(self, 'The KSCF reference is not converged.')
         nao = self._kscf.cell.nao_nr()

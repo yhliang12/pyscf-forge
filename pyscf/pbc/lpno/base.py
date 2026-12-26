@@ -29,6 +29,7 @@ from pyscf import __config__
 from pyscf import lib
 from pyscf.lib import logger
 from pyscf.mp.mp2 import MP2
+from pyscf.pbc.lpno.frozen_spec import FrozenLocalSpec
 
 
 def kernel(mp, pair_domain):
@@ -68,17 +69,26 @@ class LocalMP2Base(MP2):
         mf : KSCF object, or the supercell SCF object given by the user
         lo_coeff : localized occupied MO coefficients
         frozen : int or list of frozen core orbitals
+
+    Attributes:
+        frozen_spec : FrozenLocalSpec
+            Truncation decisions of another run, from its
+            ``export_frozen_spec()``. If set, they replace the pair
+            classification, domain sizes and Fock couplings that the
+            thresholds would give. Default None.
     '''
     max_cycle = getattr(__config__, 'lpno_max_cycle', 50)
     conv_tol = getattr(__config__, 'lpno_conv_tol', 1e-8)
 
     OSV = None
     PairDomain = None
+    frozen_spec = None
 
     _keys = {'lo_coeff', 'thresh_osv', 'with_df', 'mo_energy', 'max_cycle',
              'conv_tol', 'converged', '_s1e', '_foo', 'thresh_distpair',
              'OSV', 'PairDomain', 'thresh_foo', '_e_pair', '_e_pair_ss',
-             '_e_pair_os', '_pair_mask', 'chkfile', 'dipole_mode', 'kmesh', 'pair_data', 'cell'}
+             '_e_pair_os', '_pair_mask', 'chkfile', 'dipole_mode', 'kmesh', 'pair_data', 'cell',
+             'frozen_spec'}
 
     def __init__(self, mf, lo_coeff, frozen=None):
         MP2.__init__(self, mf, frozen=frozen)
@@ -101,6 +111,7 @@ class LocalMP2Base(MP2):
         self._foo = None
         self._pao = None
         self._dist_density = None
+        self._domain_spec = None
         self.pair_data = None
         self.e_corr = None
         self.e_corr_ss = None
@@ -127,6 +138,18 @@ class LocalMP2Base(MP2):
             self._foo = lib.dot(u * occ_energy, u.T.conj())
         return self._foo
 
+    def get_foo_mask(self):
+        """(nlo, nlo) mask of the LO Fock elements kept in the residual."""
+        if self.frozen_spec is not None:
+            return self.frozen_spec.mask_foo.copy()
+        return abs(self.foo) > self.thresh_foo
+
+    def export_frozen_spec(self):
+        """FrozenLocalSpec with the truncation decisions of the last ``kernel()`` call."""
+        if self._domain_spec is None:
+            raise RuntimeError('Run kernel() before export_frozen_spec().')
+        return self._domain_spec
+
     def dump_flags(self, verbose=None):
         MP2.dump_flags(self, verbose)
         log = logger.new_logger(self, verbose)
@@ -138,6 +161,8 @@ class LocalMP2Base(MP2):
         log.info('thresh_osv = %g', self.thresh_osv)
         log.info('thresh_distpair = %s', self.thresh_distpair)
         log.info('thresh_foo = %g', self.thresh_foo)
+        if self.frozen_spec is not None:
+            log.info('frozen_spec is set: pair classes and domain sizes do not follow the thresholds')
         return self
 
     def kernel(self, eris=None):
@@ -156,6 +181,7 @@ class LocalMP2Base(MP2):
 
         timer = {}
         pair_domain = self.make_pair_domain(eris=eris, timer=timer)
+        self._domain_spec = FrozenLocalSpec.from_pair_domain(self, pair_domain)
 
         cput1 = (logger.process_clock(), logger.perf_counter())
 

@@ -352,7 +352,7 @@ def solve_strong_pairs_kappa(mp, pair_domain, kappa, with_t2=True,
     if not strong_pairs:
         return {}, {}, ({} if with_t2 else None), True
 
-    foo_mask = np.abs(mp.foo) > mp.thresh_foo
+    foo_mask = mp.get_foo_mask()
     plans = build_symmetric_dp_plans(mp, pair_domain, foo_mask)
 
     d_max = max(float(plans[p]['diag'].max()) for p in strong_pairs)

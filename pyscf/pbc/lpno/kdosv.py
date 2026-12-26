@@ -235,7 +235,7 @@ class kdOSVMP2(KPointReferenceMixin, LocalMP2Base):
 
         pair_index = self._get_pair_index()
         osv.get_ovlp(pair_mask=pd_mod.residual_ovlp_mask(
-            pair_index, self.foo, self.thresh_foo, pair_mask, pair_mask,
+            pair_index, self.get_foo_mask(), pair_mask, pair_mask,
             pair_index.expand_ref_pair_mask(pair_mask)))
 
         pair_domain = pd_mod.PairDomain_kdOSV(eris, osv, pair_mask, self.nlo_per_cell, self.nlo,
@@ -276,6 +276,7 @@ class kdOSVMP2(KPointReferenceMixin, LocalMP2Base):
             's_ao': self.s1e,
             'kmesh': self.kmesh,
             'pair_index': self._get_pair_index(),
+            'nosv': None if self.frozen_spec is None else self.frozen_spec.nosv,
         }
 
     def _clear_eris(self, eris):
@@ -315,7 +316,7 @@ class kdOSVMP2(KPointReferenceMixin, LocalMP2Base):
         t2new = t2.copy()
         moe_lo = np.diag(self.foo)
         osv = pair_domain.osv
-        foo_mask = abs(self.foo) > self.thresh_foo
+        foo_mask = self.get_foo_mask()
 
         use_prepacked = getattr(self, 'use_stacked_residual', False)
         if use_prepacked and pair_domain.residual_plans is None:

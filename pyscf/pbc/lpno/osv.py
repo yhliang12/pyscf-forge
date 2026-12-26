@@ -33,11 +33,12 @@ from pyscf.pbc.lpno.kpair_domain import BlockToeplitzOSVTable, collapse_pair_mas
 from pyscf.pbc.lpno.kpts2supcell import get_cell_permutation
 
 
-def get_osv(eo, ev, dfobj, Tocc=None, Pocc=None, kappa=None):
+def get_osv(eo, ev, dfobj, Tocc=None, Pocc=None, kappa=None, nosv=None):
     '''Pseudocanonical OSVs of the occupied orbitals ``0 .. len(eo) - 1``.
 
     Returns (eosv, uosv) where eosv[i] are OSV energies and uosv[i] are
-    vir-to-OSV transformation matrices.
+    vir-to-OSV transformation matrices. ``nosv[i]`` fixes the number of OSVs
+    of orbital ``i`` and overrides ``Tocc`` and ``Pocc``.
     '''
     nvir = ev.shape[0]
     eosv = []
@@ -47,7 +48,8 @@ def get_osv(eo, ev, dfobj, Tocc=None, Pocc=None, kappa=None):
         ivLR, ivLI = ivLR[0], ivLI[0]
         vii = np.empty((nvir, nvir))
         zdotCNtoR(ivLR, ivLI, ivLR.T, ivLI.T, cR=vii)
-        e1, u1 = get_osv1(eo_i, ev, vii, Tocc, Pocc, kappa=kappa)
+        e1, u1 = get_osv1(eo_i, ev, vii, Tocc, Pocc, kappa=kappa,
+                          nosv=None if nosv is None else nosv[i])
         eosv.append(e1)
         uosv.append(u1)
     return eosv, uosv
@@ -72,14 +74,14 @@ def translate_osv(eosv_ref, uosv_ref, vir_coeff, s_ao, kmesh):
     return eosv, uosv
 
 
-def get_osv1(eo, ev, vii, Tocc=None, Pocc=None, kappa=None):
+def get_osv1(eo, ev, vii, Tocc=None, Pocc=None, kappa=None, nosv=None):
     evv = ev[:, None] + ev
     if kappa is None:
         tii = vii.conj() / (eo*2 - evv)
     else:
         tii = -vii.conj() * kappa_amp_factor(evv - eo*2, kappa)
     n, v = np.linalg.eigh(tii)
-    vact = tools.select_natorb(n, v, thresh=Tocc, pct_occ=Pocc)
+    vact = tools.select_natorb(n, v, thresh=Tocc, pct_occ=Pocc, nact=nosv)
     return tools.pseudocano(ev, vact)
 
 
@@ -87,7 +89,8 @@ class OSV:
     '''Orbital-specific virtual (OSV) data container.
 
     ``osv_param`` holds the truncation settings ``thresh``, ``pct_occ`` and
-    ``kappa``. If it also holds ``nlo_per_cell``, OSVs are built for the
+    ``kappa``, and optionally ``nosv``, the OSV counts that override the first
+    two. If it also holds ``nlo_per_cell``, OSVs are built for the
     reference-cell orbitals only and translated to the other cells, which
     needs ``vir_coeff``, ``s_ao`` and ``kmesh``. ``get_ovlp`` and ``get_fock``
     need ``pair_index``.
@@ -121,6 +124,7 @@ class OSV:
             'kappa': osv_param.get('kappa'),
         }
         log.info('Generating OSV with parameters: %s', param)
+        param['nosv'] = osv_param.get('nosv')
         nlo_per_cell = osv_param.get('nlo_per_cell')
         if nlo_per_cell is None:
             return get_osv(occ_energy, vir_energy, eris, **param)
