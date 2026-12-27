@@ -144,7 +144,8 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
             Energy cutoff in Hartree on the dipole estimate of each pair
             energy. A pair whose estimate is smaller in magnitude is a
             distant pair: its amplitudes are not solved, and its estimate is
-            added to e_corr. Default 1e-6. Set 0 to disable the screening.
+            added to e_corr. Default is min(1e-6, thresh_weakpair / 3), or 0 when
+            thresh_pno is None or <= 1e-9. Set 0 to disable the screening.
         dipole_mode : str
             Dipole estimate used for thresh_distpair, 'ewald' (lattice-summed,
             the default) or 'molecular' (bare dipole interaction, which is
@@ -165,7 +166,7 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
              'pbc_osv_mode', 'promote_screened_pairs', 'keep_pair_data',
              'thresh_coupling', 'kappa', '_kappa', *kpao_mp2_mod.PAO_KEYS,
              'thresh_pno', 'thresh_pno_ene', 'thresh_psv_lindep', 'compress_diagpair',
-             'pno_coeff', 't2_clip_max', 'with_ex_ene'}
+             'pno_coeff', 't2_clip_max', 'with_ex_ene', '_thresh_distpair'}
     keep_pair_data = False
     with_ex_ene = True
 
@@ -182,6 +183,7 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
         self.thresh_pno_ene = 0.9
         self._thresh_osv = None
         self._thresh_weakpair = None
+        self._thresh_distpair = None
         self.thresh_psv_lindep = 1e-6
         self.compress_diagpair = False
 
@@ -208,6 +210,18 @@ class KPNOMP2(KPointReferenceMixin, LocalMP2Base):
     @thresh_osv.setter
     def thresh_osv(self, x):
         self._thresh_osv = x
+
+    @property
+    def thresh_distpair(self):
+        if self._thresh_distpair is not None:
+            return self._thresh_distpair
+        if self.thresh_pno is None or self.thresh_pno <= 1e-9:
+            return 0.0
+        return float(min(1e-6, self.thresh_weakpair / 3.0))
+
+    @thresh_distpair.setter
+    def thresh_distpair(self, x):
+        self._thresh_distpair = x
 
     @property
     def thresh_weakpair(self):

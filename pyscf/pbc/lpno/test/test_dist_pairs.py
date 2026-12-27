@@ -130,6 +130,30 @@ class DistantPairs(unittest.TestCase):
         self.assertIsNone(m.pair_data.dist_dvv)
         self.assertIsNone(m.pair_data.dist_doo)
 
+    def test_default_thresh_distpair_does_not_invert(self):
+        for tp in (3e-7, 1e-8, 1e-9, 1e-10, 1e-11, None):
+            with self.subTest(thresh_pno=tp):
+                m = KPNOMP2(self.kmf, self.lo, kmesh=self.kmesh, thresh_pno=tp)
+                self.assertLessEqual(m.thresh_distpair, m.thresh_weakpair)
+                if tp is None or tp <= 1e-9:
+                    self.assertEqual(m.thresh_distpair, 0.0)
+
+        m_override = KPNOMP2(self.kmf, self.lo, kmesh=self.kmesh, thresh_pno=1e-11)
+        m_override.thresh_distpair = 7e-6
+        self.assertEqual(m_override.thresh_distpair, 7e-6)
+
+        m_weak = KPNOMP2(self.kmf, self.lo, kmesh=self.kmesh, thresh_pno=3e-7)
+        m_weak.thresh_weakpair = 1e-7
+        self.assertLessEqual(m_weak.thresh_distpair, m_weak.thresh_weakpair)
+
+        self.assertEqual(kdOSVMP2(self.kmf, self.lo, kmesh=self.kmesh).thresh_distpair, 1e-6)
+
+        for tp in (1e-11, None):
+            with self.subTest(run_thresh_pno=tp):
+                m = KPNOMP2(self.kmf, self.lo, kmesh=self.kmesh, thresh_pno=tp).run()
+                self.assertTrue(m.converged)
+                self.assertFalse(m._pair_mask['Dist pair'].any())
+
     def test_amplitudes_are_a_minimum_of_the_functional(self):
         rng = np.random.default_rng(7)
         v = rng.standard_normal((4, 3))

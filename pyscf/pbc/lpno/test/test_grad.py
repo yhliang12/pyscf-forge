@@ -29,6 +29,7 @@ from pyscf.pbc.lpno import (
     Gradients,
     KPNOMP2,
     kdOSVMP2,
+    make_lo_kpipek,
     make_lo_kscdm,
 )
 from pyscf.pbc.lpno.grad import project_lo_coeff
@@ -279,6 +280,78 @@ class FrozenSpecAndGradientsTest(unittest.TestCase):
         de_direct_z = _direct_frozen_spec_fd_component(kpno_pao_trunc, ia=0, axis=2)
         self.assertAlmostEqual(de_kpno_pao_trunc[0, 2], de_direct_z, delta=1e-7)
 
+    def test_newton_gradient_parity_and_non_mutation(self):
+        ref = scf.KRHF(self.cell, self.kpts_trs).density_fit(auxbasis='weigend')
+        ref.conv_tol = 1e-11
+        ref.kernel()
+        lo_ref, _ = make_lo_kscdm(
+            self.cell, ref, self.kpts_trs, self.kmesh, frozen_per_kpt=0)
+        de_plain = Gradients(KPNOMP2(ref, lo_ref, kmesh=self.kmesh)).kernel(atmlst=[0])
+
+        base = scf.KRHF(self.cell, self.kpts_trs).density_fit(auxbasis='weigend')
+        kmf_n = base.newton()
+        kmf_n.conv_tol = 1e-11
+        kmf_n.kernel()
+        dm0 = kmf_n.make_rdm1()
+        e_base_before = base.energy_tot(dm0)
+        coords_before = self.cell.atom_coords().copy()
+        lo_n, _ = make_lo_kscdm(
+            self.cell, kmf_n, self.kpts_trs, self.kmesh, frozen_per_kpt=0)
+        de_newton = Gradients(KPNOMP2(kmf_n, lo_n, kmesh=self.kmesh)).kernel(atmlst=[0])
+
+        self.assertIs(kmf_n.cell, self.cell)
+        self.assertIs(kmf_n._scf.cell, self.cell)
+        self.assertIs(kmf_n.with_df.cell, self.cell)
+        self.assertIs(kmf_n._scf.with_df.cell, self.cell)
+        np.testing.assert_allclose(kmf_n._scf.cell.atom_coords(), coords_before, atol=1e-14)
+        self.assertAlmostEqual(base.energy_tot(dm0), e_base_before, delta=1e-12)
+        np.testing.assert_allclose(de_newton, de_plain, rtol=0, atol=1e-7)
+
+    def test_sfx2c1e_gradient_parity_and_non_mutation(self):
+        cell_lih = gto.Cell(
+            atom='Li 0 0 0; H 1.85 2.042 2.042',
+            a='0 2.042 2.042; 2.042 0 2.042; 2.042 2.042 0',
+            basis='sto-3g',
+            verbose=0,
+        ).build()
+        kmesh = [1, 1, 2]
+        kpts = cell_lih.make_kpts(kmesh)
+
+        kmf_x = scf.KRHF(cell_lih, kpts).density_fit().sfx2c1e()
+        kmf_x.conv_tol = 1e-11
+        kmf_x.kernel()
+        h0_x2c = np.asarray(kmf_x.with_x2c.get_hcore(kpts=kpts))
+        h0_scf = np.asarray(kmf_x.get_hcore())
+        coords_before = cell_lih.atom_coords().copy()
+        lo_x, frozen_x = make_lo_kpipek(cell_lih, kmf_x, kpts, kmesh, frozen_per_kpt=1)
+        mp_x = KPNOMP2(kmf_x, lo_x, frozen=frozen_x, kmesh=kmesh).run()
+        g_x = Gradients(mp_x)
+        g_x.step = 1e-2
+        de_x = g_x.kernel(atmlst=[1])
+
+        self.assertGreater(np.linalg.norm(de_x), 1e-3)
+        self.assertIs(kmf_x.with_x2c.cell, kmf_x.cell)
+        np.testing.assert_allclose(kmf_x.with_x2c.cell.atom_coords(), coords_before, atol=1e-14)
+        np.testing.assert_allclose(
+            np.asarray(kmf_x.with_x2c.get_hcore(kpts=kpts)), h0_x2c, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(np.asarray(kmf_x.get_hcore()), h0_scf, rtol=0, atol=1e-12)
+
+        kmf_xn = scf.KRHF(cell_lih, kpts).density_fit().sfx2c1e().newton()
+        kmf_xn.conv_tol = 1e-11
+        kmf_xn.kernel()
+        lo_xn, frozen_xn = make_lo_kpipek(cell_lih, kmf_xn, kpts, kmesh, frozen_per_kpt=1)
+        mp_xn = KPNOMP2(kmf_xn, lo_xn, frozen=frozen_xn, kmesh=kmesh).run()
+        g_xn = Gradients(mp_xn)
+        g_xn.step = 1e-2
+        g_xn.scf_conv_tol_grad = 1e-6
+        de_xn = g_xn.kernel(atmlst=[1])
+
+        self.assertIs(kmf_xn.with_x2c.cell, cell_lih)
+        self.assertIs(kmf_xn._scf.with_x2c.cell, cell_lih)
+        self.assertIs(kmf_xn._scf.cell, cell_lih)
+        self.assertIs(kmf_xn._scf.with_df.cell, cell_lih)
+        np.testing.assert_allclose(de_xn, de_x, rtol=0, atol=1e-7)
+
 
 class SpaceGroupGradientsTest(unittest.TestCase):
     def _check_space_group_gradient(self, kmesh, expect_sg_smaller_than_trs):
@@ -319,6 +392,40 @@ class SpaceGroupGradientsTest(unittest.TestCase):
         for kmesh, expect_sg_lt_trs in (([2, 2, 1], True), ([3, 1, 1], False)):
             with self.subTest(kmesh=kmesh):
                 self._check_space_group_gradient(kmesh, expect_sg_lt_trs)
+
+    def test_space_group_make_displaced_scf_default_dm0(self):
+        cell = gto.Cell(
+            atom='H 0 0 0; H 0 0 0.9',
+            a=np.diag([3.0, 3.0, 3.2]),
+            basis='gth-dzv',
+            pseudo='gth-pade',
+            space_group_symmetry=True,
+            symmorphic=False,
+            verbose=0,
+        ).build()
+        kmesh = [2, 2, 1]
+        kpts_sg = cell.make_kpts(
+            kmesh, space_group_symmetry=True, time_reversal_symmetry=True)
+        kpts_trs = cell.make_kpts(kmesh, time_reversal_symmetry=True)
+        kmf_sg = scf.KRHF(cell, kpts_sg).density_fit(auxbasis='weigend').run()
+        kmf_trs = scf.KRHF(cell, kpts_trs).density_fit(auxbasis='weigend').run()
+        lo, _ = make_lo_kscdm(cell, kmf_trs, kpts_trs, kmesh, frozen_per_kpt=0)
+
+        mp_sg = KPNOMP2(kmf_sg, lo, kmesh=kmesh).run()
+        grad = Gradients(mp_sg)
+        coords_disp = cell.atom_coords().copy()
+        coords_disp[0, 2] += 1e-3
+        dm0 = np.asarray(mp_sg._kscf.make_rdm1())
+
+        kmf_none = grad.make_displaced_scf(coords_disp)
+        kmf_dm0 = grad.make_displaced_scf(coords_disp, dm0)
+        self.assertLess(kmf_sg.kpts.nkpts_ibz, kmf_none.kpts.nkpts_ibz)
+        self.assertTrue(kmf_none.converged)
+        self.assertAlmostEqual(kmf_none.e_tot, kmf_dm0.e_tot, delta=1e-10)
+
+        e_none = grad.get_energies(coords_disp)
+        e_dm0 = grad.get_energies(coords_disp, dm0, mp_sg.export_frozen_spec())
+        np.testing.assert_allclose(e_none, e_dm0, rtol=0, atol=1e-9)
 
 
 if __name__ == '__main__':

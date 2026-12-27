@@ -61,23 +61,57 @@ def displace_kpts(kpts, cell):
     return libkpts.make_kpts(cell, kpts=kpts.kpts, time_reversal_symmetry=True)
 
 
+def _copy_cached(obj, cache):
+    key = id(obj)
+    if key not in cache:
+        cache[key] = obj.copy()
+    return cache[key]
+
+
 def displace_scf(kmf, cell):
     """Copy of ``kmf`` for ``cell``, with nothing that a run could change shared with ``kmf``."""
-    new = kmf.copy()
-    new.with_df = kmf.with_df.copy()
-    if new.rsjk is not None:
-        new.rsjk = new.rsjk.copy()
-    symmetric = isinstance(kmf.kpts, libkpts.KPoints)
-    if symmetric:
-        new.kpts = displace_kpts(kmf.kpts, cell)
-        new.use_ao_symmetry = False
+    pairs = []
+    dfs = {}
+    rsjks = {}
+    x2cs = {}
+    kpts_map = {}
+
+    def get_kpts(kpts):
+        key = id(kpts)
+        if key not in kpts_map:
+            kpts_map[key] = displace_kpts(kpts, cell)
+        return kpts_map[key]
+
+    def detach(obj):
+        new = obj.copy()
+        pairs.append((obj, new))
+        new.with_df = _copy_cached(obj.with_df, dfs)
+        if new.rsjk is not None:
+            new.rsjk = _copy_cached(new.rsjk, rsjks)
+        if getattr(new, 'with_x2c', None) is not None:
+            new.with_x2c = _copy_cached(new.with_x2c, x2cs)
+        if getattr(obj, '_scf', None) is not None:
+            new._scf = detach(obj._scf)
+        if isinstance(obj.kpts, libkpts.KPoints):
+            new.kpts = get_kpts(obj.kpts)
+            new.use_ao_symmetry = False
+        return new
+
+    new = detach(kmf)
     new.reset(cell)
-    new.with_df = displace_df(kmf.with_df, cell)
-    if symmetric:
-        new.kpts = displace_kpts(kmf.kpts, cell)
-    new.scf_summary = {}
-    new.chkfile = None
-    new.converged = False
+    displaced_dfs = {}
+    for orig, cur in pairs:
+        df_key = id(orig.with_df)
+        if df_key not in displaced_dfs:
+            displaced_dfs[df_key] = displace_df(orig.with_df, cell)
+        cur.with_df = displaced_dfs[df_key]
+        if isinstance(orig.kpts, libkpts.KPoints):
+            cur.kpts = get_kpts(orig.kpts)
+        cur.cell = cell
+        cur.mo_coeff = cur.mo_energy = cur.mo_occ = None
+        cur.scf_summary = {}
+        cur.chkfile = None
+        cur.converged = False
     return new
 
 

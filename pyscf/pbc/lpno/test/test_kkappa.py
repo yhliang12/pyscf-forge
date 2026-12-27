@@ -161,6 +161,46 @@ class KappaKPNOMP2Test(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     KPNOMP2(self.kmf, self.lo_pm, kmesh=self.kmesh, kappa=bad_kappa)
 
+    def test_empty_strong_pair_matches_unregularized(self):
+        kmesh = [1, 1, 5]
+        cell = gto.Cell(
+            atom='He 0 0 0',
+            a=np.eye(3) * 3.0,
+            basis='gth-dzvp',
+            pseudo='gth-pade',
+            verbose=0,
+        ).build()
+        kpts = cell.make_kpts(kmesh)
+        kmf = scf.KRHF(cell, kpts).density_fit().run()
+        lo = make_translation_symmetric_lo(cell, kmf, kpts, kmesh)
+
+        m_ref = KPNOMP2(kmf, lo, kmesh=kmesh)
+        m_ref.thresh_osv = 1.0
+        m_ref.kernel()
+        ref_shapes = [t.shape for t in m_ref.t2.values()]
+        self.assertEqual(ref_shapes, [(0, 0)])
+
+        for thresh_osv, thresh_pno, kappa, with_t2 in (
+            (1.0, 3e-7, 1.5, True),
+            (1.0, 3e-7, 1.5, False),
+            (1.0, None, 1.5, True),
+            (1e-2, 3e-7, 0.01, True),
+        ):
+            with self.subTest(
+                thresh_osv=thresh_osv, thresh_pno=thresh_pno, kappa=kappa, with_t2=with_t2
+            ):
+                m = KPNOMP2(kmf, lo, kmesh=kmesh, thresh_pno=thresh_pno, kappa=kappa)
+                m.thresh_osv = thresh_osv
+                m.kernel(with_t2=with_t2)
+                self.assertTrue(m.converged)
+                self.assertAlmostEqual(m.e_corr, m_ref.e_corr, delta=1e-12)
+                if with_t2:
+                    self.assertTrue(all(t.shape == (0, 0) for t in m.t2.values()))
+                    if thresh_pno is not None:
+                        self.assertEqual([t.shape for t in m.t2.values()], ref_shapes)
+                else:
+                    self.assertIsNone(m.t2)
+
 
 if __name__ == '__main__':
     unittest.main()
