@@ -74,6 +74,7 @@ def displace_scf(kmf, cell):
     dfs = {}
     rsjks = {}
     x2cs = {}
+    grids = {}
     kpts_map = {}
 
     def get_kpts(kpts):
@@ -90,6 +91,10 @@ def displace_scf(kmf, cell):
             new.rsjk = _copy_cached(new.rsjk, rsjks)
         if getattr(new, 'with_x2c', None) is not None:
             new.with_x2c = _copy_cached(new.with_x2c, x2cs)
+        for name in ('grids', 'nlcgrids'):
+            grid = getattr(new, name, None)
+            if grid is not None:
+                setattr(new, name, _copy_cached(grid, grids))
         if getattr(obj, '_scf', None) is not None:
             new._scf = detach(obj._scf)
         if isinstance(obj.kpts, libkpts.KPoints):
@@ -99,6 +104,10 @@ def displace_scf(kmf, cell):
 
     new = detach(kmf)
     new.reset(cell)
+    for grid in grids.values():
+        if hasattr(grid, 'cell'):
+            grid.cell = cell
+        grid.reset(cell)
     displaced_dfs = {}
     for orig, cur in pairs:
         df_key = id(orig.with_df)

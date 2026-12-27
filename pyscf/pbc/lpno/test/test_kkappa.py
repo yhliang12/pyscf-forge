@@ -201,6 +201,30 @@ class KappaKPNOMP2Test(unittest.TestCase):
                 else:
                     self.assertIsNone(m.t2)
 
+    def test_mixed_empty_and_nonempty_strong_pairs(self):
+        def run_case(kappa, with_t2):
+            m = KPNOMP2(self.kmf, self.lo_pm, kmesh=self.kmesh, kappa=kappa)
+            m.thresh_osv = 0.05
+            m.thresh_distpair = 0
+            m.promote_screened_pairs = False
+            m.kernel(with_t2=with_t2)
+            return m
+
+        m_ref = run_case(kappa=None, with_t2=True)
+        ref_shapes = {k: v.shape for k, v in m_ref.t2.items()}
+        self.assertTrue(any(s == (0, 0) for s in ref_shapes.values()))
+        self.assertTrue(any(s[0] > 0 for s in ref_shapes.values()))
+
+        for with_t2 in (True, False):
+            with self.subTest(with_t2=with_t2):
+                m = run_case(kappa=1e4, with_t2=with_t2)
+                self.assertTrue(m.converged)
+                self.assertAlmostEqual(m.e_corr, m_ref.e_corr, delta=1e-12)
+                if with_t2:
+                    self.assertEqual({k: v.shape for k, v in m.t2.items()}, ref_shapes)
+                else:
+                    self.assertIsNone(m.t2)
+
 
 if __name__ == '__main__':
     unittest.main()

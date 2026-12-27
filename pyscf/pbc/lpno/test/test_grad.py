@@ -23,7 +23,7 @@
 import unittest
 import numpy as np
 
-from pyscf.pbc import gto, scf, mp as pbcmp
+from pyscf.pbc import dft, gto, scf, mp as pbcmp
 from pyscf.pbc.lpno import (
     FrozenLocalSpec,
     Gradients,
@@ -32,7 +32,7 @@ from pyscf.pbc.lpno import (
     make_lo_kpipek,
     make_lo_kscdm,
 )
-from pyscf.pbc.lpno.grad import project_lo_coeff
+from pyscf.pbc.lpno.grad import displace_atom, displace_cell, displace_scf, project_lo_coeff
 from pyscf.pbc.lpno.kpts2supcell import make_translation_symmetric_lo
 
 
@@ -351,6 +351,57 @@ class FrozenSpecAndGradientsTest(unittest.TestCase):
         self.assertIs(kmf_xn._scf.cell, cell_lih)
         self.assertIs(kmf_xn._scf.with_df.cell, cell_lih)
         np.testing.assert_allclose(de_xn, de_x, rtol=0, atol=1e-7)
+
+    def test_krks_displace_scf_gradient_parity_and_non_mutation(self):
+        cell_h2 = gto.Cell(
+            atom='H 0 0 0; H 0 0 0.9',
+            a=np.diag([3.0, 3.0, 3.2]),
+            basis='gth-szv',
+            pseudo='gth-pade',
+            verbose=0,
+        ).build()
+        kmesh = [1, 1, 2]
+        kpts = cell_h2.make_kpts(kmesh)
+        kmf = dft.KRKS(cell_h2, kpts).density_fit(auxbasis='weigend')
+        kmf.xc = 'PBE'
+        kmf.conv_tol = 1e-11
+        kmf.kernel()
+        coords_before = kmf.grids.coords.copy()
+        weights_before = kmf.grids.weights.copy()
+
+        step = 1e-3
+        e_disp = []
+        e_fresh = []
+        for h in (step, -step):
+            cell_d = displace_cell(cell_h2, displace_atom(cell_h2.atom_coords(), 0, 2, h))
+            kmf_d = displace_scf(kmf, cell_d)
+            kmf_d.conv_tol = 1e-11
+            kmf_d.kernel()
+            self.assertTrue(kmf_d.converged)
+            self.assertIsNot(kmf_d.grids, kmf.grids)
+            self.assertIsNot(kmf_d.nlcgrids, kmf.nlcgrids)
+            self.assertIs(kmf_d.grids.cell, cell_d)
+            self.assertIs(kmf_d.grids.mol, cell_d)
+            self.assertIs(kmf_d.nlcgrids.cell, cell_d)
+            self.assertIs(kmf_d.nlcgrids.mol, cell_d)
+            e_disp.append(kmf_d.e_tot)
+
+            fresh = dft.KRKS(cell_d, cell_d.make_kpts(kmesh)).density_fit(auxbasis='weigend')
+            fresh.xc = 'PBE'
+            fresh.conv_tol = 1e-11
+            fresh.kernel()
+            e_fresh.append(fresh.e_tot)
+
+        g_disp = (e_disp[0] - e_disp[1]) / (2.0 * step)
+        g_fresh = (e_fresh[0] - e_fresh[1]) / (2.0 * step)
+        self.assertGreater(abs(g_fresh), 1e-3)
+        self.assertAlmostEqual(g_disp, g_fresh, delta=1e-8)
+        self.assertIs(kmf.grids.cell, cell_h2)
+        self.assertIs(kmf.grids.mol, cell_h2)
+        self.assertIs(kmf.nlcgrids.cell, cell_h2)
+        self.assertIs(kmf.nlcgrids.mol, cell_h2)
+        np.testing.assert_array_equal(kmf.grids.coords, coords_before)
+        np.testing.assert_array_equal(kmf.grids.weights, weights_before)
 
 
 class SpaceGroupGradientsTest(unittest.TestCase):
